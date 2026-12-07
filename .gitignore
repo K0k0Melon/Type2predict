@@ -1,6 +1,13 @@
+# Generated data, models and local DB (never commit real patient data)
 data/
 models/
+*.sqlite
+# Python
 .venv/
 __pycache__/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+# Web
 node_modules/
-*.sqlite

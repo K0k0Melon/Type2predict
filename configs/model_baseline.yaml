@@ -1,0 +1,6 @@
+# Phase 1 training config (fields of t2p.ml.pipeline.TrainConfig).
+name: phase1
+candidates: [persistence, profile_blend, damped_trend, ridge_direct]
+coverage: 0.8
+cold_start_fraction: 0.2
+seed: 0

@@ -29,7 +29,7 @@ Type2predict/
     features/         # feature engineering, SHARED by training and serving (one code path)
     ml/               # splits, baselines, models, conformal calibration, eval, model registry
     meals/            # MealEstimator protocol + stub / manual / (later) vision-LLM estimators
-    api/              # FastAPI app, SQLite (SQLModel) storage, forecast service
+    api/              # FastAPI app, SQLite (stdlib sqlite3) storage, forecast service
     cli.py            # `t2p synth|ingest|train|evaluate|serve`
   tests/              # mirrors src/t2p/*, plus tests/e2e
   web/                # React + TS + Vite; generated API client from OpenAPI
@@ -58,7 +58,7 @@ Glucose is stored in mg/dL and the UI can display mmol/L.
   - **Medications:** dose-on-board per drug class. These features are optional and masked when no medication data exists.
   - **Planned future events:** meals and activity the user enters for the forecast window. These are passed as known-future covariates per horizon step, which drives scenario forecasts.
 - **Missing data:**
-  - Gaps of 30 minutes or less are linearly interpolated and get a mask channel. Longer gaps are left unfilled, and features record `minutes_since_valid` and the coverage fraction.
+  - Gaps of 30 minutes or less are bridged by a causal forward-fill (interpolation would read the next reading, which is leakage). Longer gaps are left unfilled, and features record `minutes_since_valid` and the coverage fraction.
   - Training windows need at least 70% CGM coverage in the last 6 h, and the reading at t must be valid.
   - Missing *targets* are masked out of the loss and the metrics; they are never imputed.
   - For activity, "0 steps" and "no wear data" are different states and get separate wear masks.
@@ -71,14 +71,15 @@ Glucose is stored in mg/dL and the UI can display mmol/L.
   - A rolling-origin backtest provides the final reporting numbers.
 - **Models, in order:**
   1. **Baselines:** persistence, a blend that pulls the forecast back toward the personal time-of-day mean, and a damped linear trend.
-  2. **Main model:** LightGBM with a direct multi-horizon setup (horizon index is a feature, or one model per horizon bucket) and quantile objectives at p10, p50 and p90. It runs well on a CPU.
-  3. **Later comparison:** a small sequence model such as N-HiTS/TFT through a library, adopted only if it beats model 2 on the backtest.
+  2. **Phase 1 model:** a direct multi-horizon ridge regression (one per horizon step) on all features plus meal-absorption kinetics. It is fast and closed-form, and it lets meal edits move the forecast.
+  3. **Phase 2 main model:** LightGBM with a direct multi-horizon setup (horizon index is a feature, or one model per horizon bucket) and quantile objectives at p10, p50 and p90. It runs well on a CPU.
+  4. **Later comparison:** a small sequence model such as N-HiTS/TFT through a library, adopted only if it beats model 2 on the backtest.
 - **Uncertainty:** quantile regression, then split-conformal calibration (CQR) per horizon step, so that the 80% band reaches about 80% empirical coverage. Coverage and band width are reported per horizon. The UI shows the calibrated p10–p90 band, which naturally widens with the horizon.
 - **Metrics per horizon** (30, 60, 120, 240 and 360 min):
   - MAE, RMSE and MARD
   - pinball loss and CRPS
   - prediction-interval coverage and width
-  - Parkes (Type 2) error-grid zones
+  - Parkes (Type 2) error-grid zones and CRPS (Phase 2; Phase 1 reports pinball loss)
   - time-in-range (70–180) agreement
 
   Every model is reported as skill relative to persistence and to the profile baseline.
@@ -106,9 +107,9 @@ Glucose is stored in mg/dL and the UI can display mmol/L.
 
 ### 5. Inference API (FastAPI, local)
 - `GET /subjects` and `GET /timeline?subject&from&to`: CGM, meals, activity and meds for charting.
-- `POST /import/{source}`: CSV upload through the data adapters.
+- `POST /import/{source}`: CSV upload through the data adapters (Phase 3).
 - `POST /meals` (multipart photo or JSON) → meal with estimate; `PATCH /meals/{id}` to edit; `DELETE /meals/{id}`.
-- `POST /forecast {subject_id, as_of?, planned_meals?, planned_activity?}` → `{times[], p10[], p50[], p90[], model_version, coverage_target, warnings[], disclaimer}`.
+- `POST /forecast {subject_id, as_of?}`. Planned meals are logged as meals with a future time (`origin=app`) and are picked up automatically; planned activity comes in Phase 5. The response is → `{times[], p10[], p50[], p90[], model_version, coverage_target, warnings[], disclaimer}`.
 - `GET /models`: the active model plus its evaluation summary.
 
 The model registry is `models/<name>/<version>/{model.*, conformal.json, features.yaml, metrics.json}`. The API loads the active model at startup. The pydantic schemas live in `t2p.core`, and the TypeScript client is generated with `openapi-typescript`.
@@ -119,7 +120,7 @@ The model registry is `models/<name>/<version>/{model.*, conformal.json, feature
   - **Activity strip:** a step bar chart underneath that shares the same x-axis.
   - **Side panel:** carbs-on-board, last-reading age, data-coverage warnings and model version.
 - **Log meal:** take or upload a photo, see the estimate as a carb range with a confidence level, then edit the fields and save. Planned future meals can also be added for "what-if" forecasts.
-- **Data:** import CSVs, pick the synthetic subject, and see data gaps.
+- **Data:** import CSVs and see data gaps (Phase 3). In Phase 1 the header picks the synthetic subject, and a replayed "now" (±1 h / ±6 h) with a "show what actually happened" overlay stands in for live data.
 - **Disclaimers:**
   - A first-run acknowledgment modal, and a persistent banner reading "Educational estimate — not medical advice, not for treatment or dosing decisions."
   - Forecasts are labeled as estimates, and the app gives no insulin or medication recommendations and no hypoglycemia alarms.
@@ -175,8 +176,31 @@ The model registry is `models/<name>/<version>/{model.*, conformal.json, feature
 - **API contract:** tests for every endpoint, plus `forecast: null` when data is insufficient.
 - **Web:** component tests, and a Playwright e2e run of upload photo → edit carbs → forecast updates.
 
-### 10. Claude Code setup
-See `CLAUDE.md`. Suggested project skills (`.claude/skills/`, added in Phase 1):
+### 10. Implementation status
+**Phase 0 and Phase 1 are done.**
+
+On synthetic data (20 subjects × 28 days, held-out test period), `make synth train-baseline` gives:
+
+| Model | Test MAE (mg/dL) | Band coverage | Band width (mg/dL) |
+|---|---|---|---|
+| Ridge (selected) | 15.9 | 0.81 | 52 |
+| Ridge, no future-meal info | 17.1 | | |
+| Profile blend | 18.5 | | |
+| Persistence | 20.8 | | |
+
+- **By horizon (ridge):** MAE is 7.7 at 30 min, 14.0 at 2 h and 20.9 at 6 h.
+- **Cold start:** on four held-out subjects, ridge MAE is 16.1 against 22.1 for persistence.
+
+These numbers only test the pipeline; they say nothing about clinical accuracy.
+
+**Deferred to later phases:**
+- Parkes error grid and CRPS
+- CSV import and the Data page
+- planned activity
+- LightGBM quantile model
+
+### 11. Claude Code setup
+See `CLAUDE.md`. Project skills in `.claude/skills/`:
 - `e2e-synth`: regenerate the synthetic data, train the baseline, start the API and web app, and smoke-test `/forecast` with Playwright.
 - `add-data-adapter`: a checklist for a new source, covering mapping to the canonical schema, units and timezone, a fixture and adapter tests.
 - `eval-report`: run the backtest and summarize per-horizon metrics against the baselines and the PI coverage.
@@ -184,7 +208,7 @@ See `CLAUDE.md`. Suggested project skills (`.claude/skills/`, added in Phase 1):
 
 Optionally, a SessionStart hook can run `uv sync` and `pnpm install` in cloud sessions.
 
-### 11. Phase 1 defaults (confirmed)
+### 12. Phase 1 defaults (confirmed)
 - **Grid:** 15-minute canonical grid, so the 6-hour horizon is 24 steps.
 - **Display unit:** mg/dL by default, with a toggle for mmol/L.
 - **Charts:** Apache ECharts, for range bands and synced x-axes.

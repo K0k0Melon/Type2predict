@@ -1,0 +1,79 @@
+[project]
+name = "t2p"
+version = "0.1.0"
+description = "Educational 6-hour glucose forecaster for Type 2 diabetes (CGM + meals + activity). Not a medical device."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=16",
+    "pydantic>=2.7",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "pillow>=10.4",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+t2p = "t2p.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6.100",
+    "httpx>=0.27",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "import-linter>=2.1",
+    "types-PyYAML>=6.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/t2p"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -m 'not slow'"
+markers = ["slow: training/backtest tests (run with -m slow)"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "NPY"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["t2p"]
+mypy_path = "src"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[tool.importlinter]
+root_package = "t2p"
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture: core <- data/synth/features <- ml/meals <- api"
+type = "layers"
+layers = [
+    "t2p.api",
+    "t2p.ml | t2p.meals",
+    "t2p.data | t2p.synth | t2p.features",
+    "t2p.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Forecasting never imports meal-photo estimation"
+type = "forbidden"
+source_modules = ["t2p.ml", "t2p.features"]
+forbidden_modules = ["t2p.meals", "t2p.api"]

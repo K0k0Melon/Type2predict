@@ -1,0 +1,5 @@
+# Defaults used by `make synth` (see `t2p synth --help`).
+subjects: 20
+days: 28
+seed: 0
+photos: 12
