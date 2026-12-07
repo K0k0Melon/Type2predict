@@ -124,7 +124,7 @@ The model registry is `models/<name>/<version>/{model.*, conformal.json, feature
   - A first-run acknowledgment modal, and a persistent banner reading "Educational estimate — not medical advice, not for treatment or dosing decisions."
   - Forecasts are labeled as estimates, and the app gives no insulin or medication recommendations and no hypoglycemia alarms.
   - The UI says that data stays local and points users to their care team.
-- **Chart library and accessibility:** Recharts or ECharts, decided at implementation (it needs area-range bands and synced axes). Colors are colorblind-safe, glucose units can be switched, and the forecast is hidden when the API returns `forecast: null`.
+- **Chart library and accessibility:** Apache ECharts, which handles area-range bands and synced axes. Colors are colorblind-safe, glucose units can be switched, and the forecast is hidden when the API returns `forecast: null`.
 
 ### 7. Synthetic data generator (`t2p.synth`)
 - **Model:** simple, deterministic and seeded, with per-subject T2D parameters:
@@ -184,8 +184,8 @@ See `CLAUDE.md`. Suggested project skills (`.claude/skills/`, added in Phase 1):
 
 Optionally, a SessionStart hook can run `uv sync` and `pnpm install` in cloud sessions.
 
-### 11. Open Phase 1 defaults
-- A 15-minute grid as canonical, versus 5 minutes.
-- mg/dL as the default display unit.
-- Recharts versus ECharts.
-- Whether the API stores the user's own uploads in Phase 1, or only synthetic data.
+### 11. Phase 1 defaults (confirmed)
+- **Grid:** 15-minute canonical grid, so the 6-hour horizon is 24 steps.
+- **Display unit:** mg/dL by default, with a toggle for mmol/L.
+- **Charts:** Apache ECharts, for range bands and synced x-axes.
+- **Phase 1 data:** synthetic subjects only, plus meal-photo upload and editing through the stub/manual estimator. CSV importers come in Phase 3.
